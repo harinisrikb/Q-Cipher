@@ -4,6 +4,16 @@
 
 \### Quantum-Assisted Image Encryption and Decryption with Statistical Security Analysis
 
+## Live Demo
+
+[Launch Q-Cipher](https://q-cipher.onrender.com)
+
+The application is hosted on Render.
+The initial loading may take a minute due to free-tier hosting.
+
+For educational demonstration only.
+Do not upload confidential or sensitive images.
+
 
 
 Q-Cipher is a web-based academic project that demonstrates image encryption and decryption using simulated quantum key generation and classical XOR operations. The application integrates quantum computing concepts with image processing and statistical security analysis through an interactive web dashboard.
