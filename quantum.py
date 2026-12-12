@@ -1,4 +1,3 @@
-
 from qiskit import QuantumCircuit
 from qiskit_aer import AerSimulator
 import numpy as np
@@ -7,10 +6,7 @@ import numpy as np
 def create_quantum_circuit():
     circuit = QuantumCircuit(8, 8)
 
-    # Apply Hadamard gates
     circuit.h(range(8))
-
-    # Measure all qubits
     circuit.measure(range(8), range(8))
 
     return circuit
@@ -18,20 +14,32 @@ def create_quantum_circuit():
 
 def generate_quantum_key(length):
     circuit = create_quantum_circuit()
-    simulator = AerSimulator()
 
-    result = simulator.run(
-        circuit,
-        shots=length,
-        memory=True
-    ).result()
-
-    measurements = result.get_memory()
-
-    key = np.array(
-        [int(bits, 2) for bits in measurements],
-        dtype=np.uint8
+    simulator = AerSimulator(
+        max_parallel_threads=1,
+        max_parallel_experiments=1,
+        max_parallel_shots=1
     )
+
+    key = np.empty(length, dtype=np.uint8)
+    batch_size = 8192
+
+    for start in range(0, length, batch_size):
+
+        count = min(batch_size, length - start)
+
+        result = simulator.run(
+            circuit,
+            shots=count,
+            memory=True
+        ).result()
+
+        measurements = result.get_memory()
+
+        key[start:start + count] = np.array(
+            [int(bits, 2) for bits in measurements],
+            dtype=np.uint8
+        )
 
     return key
 

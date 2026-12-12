@@ -6,13 +6,16 @@ import numpy as np
 import base64
 import time
 import hashlib
+import os
 
 from quantum import create_quantum_circuit
 from encryption import encrypt_image, decrypt_image
 from security_analysis import analyze_images, verify_recovery
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
+
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
+Image.MAX_IMAGE_PIXELS = 4_000_000
 
 
 def encode_image(image):
@@ -35,6 +38,13 @@ def image_hash(image):
     return hashlib.sha256(
         image.tobytes()
     ).hexdigest()
+
+
+@app.errorhandler(413)
+def file_too_large(error):
+    return jsonify({
+        "error": "Total upload size must be below 5 MB"
+    }), 413
 
 
 @app.route("/")
@@ -74,9 +84,16 @@ def encrypt():
                 "error": "Invalid processing resolution"
             }), 400
 
-        original = ImageOps.exif_transpose(
-            Image.open(uploaded)
-        ).convert("RGB")
+        with Image.open(uploaded) as source:
+
+            if source.width * source.height > 4_000_000:
+                return jsonify({
+                    "error": "Image must be below 4 megapixels"
+                }), 400
+
+            original = ImageOps.exif_transpose(
+                source
+            ).convert("RGB")
 
         original_size = original.size
 
@@ -132,9 +149,15 @@ def encrypt():
             ]
         })
 
-    except Exception as error:
+    except Image.DecompressionBombError:
         return jsonify({
-            "error": str(error)
+            "error": "Image dimensions are too large"
+        }), 400
+
+    except Exception:
+        app.logger.exception("Encryption failed")
+        return jsonify({
+            "error": "Unable to process image. Try a smaller valid image."
         }), 400
 
 
@@ -152,26 +175,61 @@ def decrypt():
                 "error": "Upload the quantum key file"
             }), 400
 
-        encrypted = Image.open(
-            request.files["image"]
-        )
+        with Image.open(request.files["image"]) as source:
 
-        if encrypted.format != "PNG":
+            if source.format != "PNG":
+                return jsonify({
+                    "error": "Encrypted image must be PNG"
+                }), 400
+
+            if source.width > 512 or source.height > 512:
+                return jsonify({
+                    "error": "Encrypted image exceeds supported dimensions"
+                }), 400
+
+            encrypted = source.convert("RGB")
+
+        key_data = request.files["key"].read()
+
+        if len(key_data) > 800_000:
             return jsonify({
-                "error": "Encrypted image must be PNG"
+                "error": "Quantum key file is too large"
             }), 400
 
-        encrypted = encrypted.convert("RGB")
+        key_buffer = BytesIO(key_data)
+
+        version = np.lib.format.read_magic(key_buffer)
+
+        if version == (1, 0):
+            shape, fortran_order, dtype = (
+                np.lib.format.read_array_header_1_0(key_buffer)
+            )
+        elif version == (2, 0):
+            shape, fortran_order, dtype = (
+                np.lib.format.read_array_header_2_0(key_buffer)
+            )
+        else:
+            return jsonify({
+                "error": "Unsupported key file format"
+            }), 400
+
+        expected_shape = (
+            encrypted.height,
+            encrypted.width,
+            3
+        )
+
+        if dtype != np.dtype("uint8") or shape != expected_shape:
+            return jsonify({
+                "error": "Key does not match encrypted image"
+            }), 400
+
+        key_buffer.seek(0)
 
         key = np.load(
-            BytesIO(request.files["key"].read()),
+            key_buffer,
             allow_pickle=False
         )
-
-        if key.dtype != np.uint8:
-            return jsonify({
-                "error": "Invalid quantum key format"
-            }), 400
 
         start = time.perf_counter()
 
@@ -188,9 +246,10 @@ def decrypt():
             "decrypted_hash": image_hash(decrypted)
         })
 
-    except Exception as error:
+    except Exception:
+        app.logger.exception("Decryption failed")
         return jsonify({
-            "error": str(error)
+            "error": "Unable to decrypt. Check the image and key file."
         }), 400
 
 
@@ -208,22 +267,25 @@ def circuit():
             "diagram": str(qc.draw(output="text"))
         })
 
-    except Exception as error:
+    except Exception:
+        app.logger.exception("Circuit generation failed")
         return jsonify({
-            "error": str(error)
+            "error": "Unable to generate quantum circuit"
         }), 500
 
 
 if __name__ == "__main__":
 
+    port = int(os.environ.get("PORT", 5000))
+
     print("=" * 50)
     print("Q-CIPHER | QUANTUM IMAGE SECURITY")
     print("Quantum Engine: Qiskit Aer")
-    print("Server: http://127.0.0.1:5000")
+    print(f"Server: http://127.0.0.1:{port}")
     print("=" * 50)
 
     app.run(
         host="127.0.0.1",
-        port=5000,
+        port=port,
         debug=False
     )
